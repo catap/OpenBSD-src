@@ -31,6 +31,7 @@
  */
 
 #include <sys/param.h>
+#include <sys/dead64.h>
 #include <sys/systm.h>
 #include <sys/buf.h>
 #include <sys/conf.h>
@@ -248,6 +249,222 @@ void uvm_swap_markdecrypt(struct swapdev *, int, int, int);
 boolean_t uvm_swap_needdecrypt(struct swapdev *, int);
 void uvm_swap_initcrypt(struct swapdev *, int);
 #endif
+
+#define DEAD64_TAG_SIZE		howmany(PAGE_SIZE, 8)
+/* Region images contain raw bytes followed by LSB-first dead bits. */
+#define DEAD64_SAVE_SIZE	(PAGE_SIZE + DEAD64_TAG_SIZE)
+
+struct dead64_swap_tag {
+	RBT_ENTRY(dead64_swap_tag) dst_entry;
+	int dst_slot;
+	u_int8_t dst_tags[DEAD64_TAG_SIZE];
+};
+
+struct dead64_swap_page {
+	struct vm_page *dsp_page;
+	struct dead64_swap_tag *dsp_tag;
+	u_int8_t dsp_save[DEAD64_SAVE_SIZE];
+};
+
+struct dead64_swap_io {
+	int dsi_startslot;
+	int dsi_npages;
+	boolean_t dsi_write;
+	u_int8_t dsi_work[DEAD64_SAVE_SIZE];
+	struct dead64_swap_page dsi_pages[];
+};
+
+static RBT_HEAD(dead64_swap_tree, dead64_swap_tag) dead64_swap_tags =
+    RBT_INITIALIZER(dead64_swap_tags);
+
+static int
+dead64_swap_compare(const struct dead64_swap_tag *a,
+    const struct dead64_swap_tag *b)
+{
+	if (a->dst_slot < b->dst_slot)
+		return (-1);
+	if (a->dst_slot > b->dst_slot)
+		return (1);
+	return (0);
+}
+
+RBT_PROTOTYPE(dead64_swap_tree, dead64_swap_tag, dst_entry,
+    dead64_swap_compare);
+RBT_GENERATE(dead64_swap_tree, dead64_swap_tag, dst_entry,
+    dead64_swap_compare);
+
+static struct dead64_swap_tag *
+dead64_swap_replace(int slot, struct dead64_swap_tag *tag)
+{
+	struct dead64_swap_tag key, *old;
+
+	key.dst_slot = slot;
+	mtx_enter(&uvm_swap_data_lock);
+	old = RBT_FIND(dead64_swap_tree, &dead64_swap_tags, &key);
+	if (old != NULL)
+		RBT_REMOVE(dead64_swap_tree, &dead64_swap_tags, old);
+	if (tag != NULL) {
+		KASSERT(tag->dst_slot == slot);
+		RBT_INSERT(dead64_swap_tree, &dead64_swap_tags, tag);
+	}
+	mtx_leave(&uvm_swap_data_lock);
+
+	return (old);
+}
+
+static void
+dead64_swap_free(int slot, int nslots)
+{
+	struct dead64_swap_tag key, *tag;
+	int64_t end = (int64_t)slot + nslots;
+
+	key.dst_slot = slot;
+	for (;;) {
+		mtx_enter(&uvm_swap_data_lock);
+		tag = RBT_NFIND(dead64_swap_tree, &dead64_swap_tags, &key);
+		if (tag == NULL || tag->dst_slot >= end) {
+			mtx_leave(&uvm_swap_data_lock);
+			break;
+		}
+		RBT_REMOVE(dead64_swap_tree, &dead64_swap_tags, tag);
+		mtx_leave(&uvm_swap_data_lock);
+		free(tag, M_VMSWAP, sizeof(*tag));
+	}
+}
+
+static void
+dead64_swap_destroy(struct dead64_swap_io *io)
+{
+	struct dead64_swap_tag *tag;
+	size_t size;
+	int i;
+
+	for (i = 0; i < io->dsi_npages; i++) {
+		tag = io->dsi_pages[i].dsp_tag;
+		if (tag != NULL)
+			free(tag, M_VMSWAP, sizeof(*tag));
+	}
+	size = sizeof(*io) + io->dsi_npages * sizeof(io->dsi_pages[0]);
+	explicit_bzero(io, size);
+	free(io, M_VMSWAP, size);
+}
+
+static struct dead64_swap_io *
+dead64_swap_prepare(struct vm_page **pps, int startslot, int npages,
+    boolean_t write)
+{
+	struct dead64_swap_io *io;
+	struct dead64_swap_page *page;
+	struct dead64_swap_tag key, *tag, *saved;
+	size_t size;
+	int i, j;
+
+	KASSERT(npages > 0 && npages <= SWCLUSTPAGES);
+	size = sizeof(*io) + npages * sizeof(io->dsi_pages[0]);
+	io = malloc(size, M_VMSWAP, M_NOWAIT | M_CANFAIL | M_ZERO);
+	if (io == NULL)
+		return (NULL);
+	io->dsi_startslot = startslot;
+	io->dsi_npages = npages;
+	io->dsi_write = write;
+
+	for (i = 0; i < npages; i++) {
+		page = &io->dsi_pages[i];
+		page->dsp_page = pps[i];
+		dead64_save_page(pps[i], page->dsp_save);
+		if (write) {
+			for (j = 0; j < DEAD64_TAG_SIZE; j++)
+				if (page->dsp_save[PAGE_SIZE + j] != 0)
+					break;
+			if (j == DEAD64_TAG_SIZE)
+				continue;
+		}
+		tag = malloc(sizeof(*tag), M_VMSWAP,
+		    M_NOWAIT | M_CANFAIL | M_ZERO);
+		if (tag == NULL) {
+			dead64_swap_destroy(io);
+			return (NULL);
+		}
+		tag->dst_slot = startslot + i;
+		page->dsp_tag = tag;
+		if (write) {
+			memcpy(tag->dst_tags, page->dsp_save + PAGE_SIZE,
+			    DEAD64_TAG_SIZE);
+		} else {
+			key.dst_slot = startslot + i;
+			mtx_enter(&uvm_swap_data_lock);
+			saved = RBT_FIND(dead64_swap_tree, &dead64_swap_tags,
+			    &key);
+			if (saved != NULL)
+				memcpy(tag->dst_tags, saved->dst_tags,
+				    DEAD64_TAG_SIZE);
+			mtx_leave(&uvm_swap_data_lock);
+		}
+	}
+
+	/* Keep original packets for failed encrypted writes until completion. */
+	for (i = 0; i < npages; i++) {
+		page = &io->dsi_pages[i];
+		memcpy(io->dsi_work, page->dsp_save, DEAD64_SAVE_SIZE);
+		memset(io->dsi_work + PAGE_SIZE, 0, DEAD64_TAG_SIZE);
+		dead64_restore_page(page->dsp_page, io->dsi_work);
+	}
+	return (io);
+}
+
+static void
+dead64_swap_finish(struct buf *bp, int result)
+{
+	struct dead64_swap_io *io = bp->b_dead64;
+	struct dead64_swap_page *page;
+	struct dead64_swap_tag *old;
+	int i;
+
+	KASSERT(io != NULL);
+	bp->b_dead64 = NULL;
+	for (i = 0; i < io->dsi_npages; i++) {
+		page = &io->dsi_pages[i];
+		if (result != VM_PAGER_OK) {
+			dead64_restore_page(page->dsp_page, page->dsp_save);
+			if (io->dsi_write) {
+				atomic_clearbits_int(&page->dsp_page->pg_flags,
+				    PQ_ENCRYPT);
+				old = dead64_swap_replace(io->dsi_startslot + i,
+				    NULL);
+				if (old != NULL)
+					free(old, M_VMSWAP, sizeof(*old));
+			}
+			continue;
+		}
+
+		dead64_save_page(page->dsp_page, io->dsi_work);
+		if (io->dsi_write) {
+			memcpy(io->dsi_work + PAGE_SIZE,
+			    page->dsp_save + PAGE_SIZE, DEAD64_TAG_SIZE);
+		} else {
+			memcpy(io->dsi_work + PAGE_SIZE,
+			    page->dsp_tag->dst_tags, DEAD64_TAG_SIZE);
+		}
+		dead64_restore_page(page->dsp_page, io->dsi_work);
+
+		if (io->dsi_write) {
+			old = dead64_swap_replace(io->dsi_startslot + i,
+			    page->dsp_tag);
+			page->dsp_tag = NULL;
+			if (old != NULL)
+				free(old, M_VMSWAP, sizeof(*old));
+		}
+	}
+	dead64_swap_destroy(io);
+}
+
+static void
+dead64_swap_biodone(struct buf *bp)
+{
+	dead64_swap_finish(bp,
+	    (bp->b_flags & B_ERROR) ? VM_PAGER_ERROR : VM_PAGER_OK);
+	uvm_aio_biodone(bp);
+}
 
 /*
  * uvm_swap_init: init the swap system data structures and locks
@@ -1492,6 +1709,7 @@ uvm_swap_markbad(int startslot, int nslots)
 {
 	struct swapdev *sdp;
 
+	dead64_swap_free(startslot, nslots);
 	mtx_enter(&uvm_swap_data_lock);
 	sdp = swapdrum_getsdp(startslot);
 	if (sdp != NULL) {
@@ -1531,6 +1749,7 @@ uvm_swap_free(int startslot, int nslots)
 	 * lookup and access the extent.
 	 */
 	KERNEL_LOCK();
+	dead64_swap_free(startslot, nslots);
 	mtx_enter(&uvm_swap_data_lock);
 	sdp = swapdrum_getsdp(startslot);
 	KASSERT(atomic_load_sint(&uvmexp.nswapdev) >= 1);
@@ -1693,6 +1912,13 @@ uvm_swap_io(struct vm_page **pps, int startslot, int npages, int flags)
 		return (VM_PAGER_AGAIN);
 	}
 
+	bp->b_dead64 = dead64_swap_prepare(pps, startslot, npages, write);
+	if (bp->b_dead64 == NULL) {
+		pool_put(&bufpool, bp);
+		uvm_pagermapout(kva, npages);
+		return (VM_PAGER_AGAIN);
+	}
+
 #ifdef UVM_SWAP_ENCRYPT
 	/* encrypt to swap */
 	if (write && encrypt) {
@@ -1764,7 +1990,7 @@ uvm_swap_io(struct vm_page **pps, int startslot, int npages, int flags)
 	if (async) {
 		bp->b_flags |= B_CALL | (curproc == uvm.pagedaemon_proc ?
 					 B_PDAEMON : 0);
-		bp->b_iodone = uvm_aio_biodone;
+		bp->b_iodone = dead64_swap_biodone;
 	}
 
 	/* now we start the I/O, and if async, return. */
@@ -1798,6 +2024,7 @@ uvm_swap_io(struct vm_page **pps, int startslot, int npages, int flags)
 		}
 	}
 #endif
+	dead64_swap_finish(bp, result);
 	/* kill the pager mapping */
 	uvm_pagermapout(kva, npages);
 

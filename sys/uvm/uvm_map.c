@@ -889,6 +889,8 @@ uvm_mapanon(struct vm_map *map, vaddr_t *addr, vsize_t sz,
 	}
 	if (flags & UVM_FLAG_CONCEAL)
 		entry->etype |= UVM_ET_CONCEAL;
+	if (flags & UVM_FLAG_DEAD)
+		entry->etype |= UVM_ET_DEAD;
 	if (flags & UVM_FLAG_OVERLAY) {
 		entry->aref.ar_pageoff = 0;
 		entry->aref.ar_amap = amap_alloc(sz, M_WAITOK, 0);
@@ -1166,6 +1168,8 @@ uvm_map(struct vm_map *map, vaddr_t *addr, vsize_t sz,
 	}
 	if (flags & UVM_FLAG_CONCEAL)
 		entry->etype |= UVM_ET_CONCEAL;
+	if (flags & UVM_FLAG_DEAD)
+		entry->etype |= UVM_ET_DEAD;
 	if (flags & UVM_FLAG_OVERLAY) {
 		entry->aref.ar_pageoff = 0;
 		entry->aref.ar_amap = amap_alloc(sz, M_WAITOK, 0);
@@ -1723,7 +1727,7 @@ uvm_map_remap_as_stack(struct proc *p, vaddr_t addr, vaddr_t sz)
 	    PROT_READ | PROT_WRITE | PROT_EXEC,
 	    MAP_INHERIT_COPY, MADV_NORMAL,
 	    UVM_FLAG_STACK | UVM_FLAG_FIXED | UVM_FLAG_UNMAP |
-	    UVM_FLAG_COPYONW | UVM_FLAG_SIGALTSTACK);
+	    UVM_FLAG_COPYONW | UVM_FLAG_SIGALTSTACK | UVM_FLAG_DEAD);
 
 	start = round_page(addr);
 	end = trunc_page(addr + sz);

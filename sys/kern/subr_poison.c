@@ -33,7 +33,7 @@
 #endif
 #define POISON_SIZE	64
 
-uint32_t
+static uint32_t
 poison_value(void *v)
 {
 	ulong l = (u_long)v;

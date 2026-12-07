@@ -48,6 +48,7 @@
 
 struct buf;
 struct vnode;
+struct dead64_swap_io;
 
 LIST_HEAD(bufhead, buf);
 
@@ -144,6 +145,7 @@ struct buf {
 					/* Function to call upon completion.
 					 * Will be called at splbio(). */
 	void	(*b_iodone)(struct buf *);
+	struct dead64_swap_io *b_dead64;
 	struct	vnode *b_vp;		/* Device vnode. */
 	int	b_dirtyoff;		/* Offset in buffer of dirty region. */
 	int	b_dirtyend;		/* Offset of end of dirty region. */

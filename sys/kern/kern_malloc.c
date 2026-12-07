@@ -33,6 +33,7 @@
  */
 
 #include <sys/param.h>
+#include <sys/dead64.h>
 #include <sys/malloc.h>
 #include <sys/proc.h>
 #include <sys/stdint.h>
@@ -328,8 +329,6 @@ malloc(size_t size, int type, int flags)
 			    savedtype, ((int32_t*)va)[pidx], pval);
 		}
 	}
-
-	freep->kf_spare0 = 0;
 #endif /* DIAGNOSTIC */
 #ifdef KMEMSTATS
 	kup = btokup(va);
@@ -355,6 +354,9 @@ out:
 
 	TRACEPOINT(uvm, malloc, type, va, size, flags);
 
+	if ((flags & M_ZERO) == 0)
+		dead64_mark(va, size);
+
 	return (va);
 }
 
@@ -370,6 +372,7 @@ free(void *addr, int type, size_t freedsize)
 	long size;
 	int s;
 #ifdef DIAGNOSTIC
+	struct kmem_freelist *fp;
 	long alloc;
 #endif
 #ifdef KMEMSTATS
@@ -448,18 +451,12 @@ free(void *addr, int type, size_t freedsize)
 	}
 	freep = (struct kmem_freelist *)addr;
 #ifdef DIAGNOSTIC
-	/*
-	 * Check for multiple frees. Use a quick check to see if
-	 * it looks free before laboriously searching the freelist.
-	 */
-	if (freep->kf_spare0 == poison_value(freep)) {
-		struct kmem_freelist *fp;
-		XSIMPLEQ_FOREACH(fp, &kbp->kb_freelist, kf_flist) {
-			if (addr != fp)
-				continue;
-			printf("multiply freed item %p\n", addr);
-			panic("free: duplicated free");
-		}
+	/* Check the freelist directly since the payload may be dead. */
+	XSIMPLEQ_FOREACH(fp, &kbp->kb_freelist, kf_flist) {
+		if (addr != fp)
+			continue;
+		printf("multiply freed item %p\n", addr);
+		panic("free: duplicated free");
 	}
 	/*
 	 * Copy in known text to detect modification after freeing
@@ -468,8 +465,6 @@ free(void *addr, int type, size_t freedsize)
 	 * when the object is reallocated.
 	 */
 	poison_mem(addr, size);
-	freep->kf_spare0 = poison_value(freep);
-
 	freep->kf_type = type;
 #endif /* DIAGNOSTIC */
 #ifdef KMEMSTATS

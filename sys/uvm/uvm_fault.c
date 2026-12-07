@@ -34,6 +34,7 @@
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/dead64.h>
 #include <sys/kernel.h>
 #include <sys/percpu.h>
 #include <sys/proc.h>
@@ -493,6 +494,8 @@ uvmfault_promote(struct uvm_faultinfo *ufi,
 	 */
 	if (uobjpage != PGO_DONTCARE)
 		uvm_pagecopy(uobjpage, pg);
+	else if (UVM_ET_ISDEAD(ufi->entry))
+		dead64_mark_page(pg);
 
 	*nanon = anon;
 	*npg = pg;

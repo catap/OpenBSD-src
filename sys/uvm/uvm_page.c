@@ -68,6 +68,7 @@
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/dead64.h>
 #include <sys/sched.h>
 #include <sys/vnode.h>
 #include <sys/mount.h>
@@ -741,6 +742,9 @@ int
 uvm_pglistalloc(psize_t size, paddr_t low, paddr_t high, paddr_t alignment,
     paddr_t boundary, struct pglist *rlist, int nsegs, int flags)
 {
+	struct vm_page *pg;
+	int error;
+
 	KASSERT((alignment & (alignment - 1)) == 0);
 	KASSERT((boundary & (boundary - 1)) == 0);
 	KASSERT(!(flags & UVM_PLA_WAITOK) ^ !(flags & UVM_PLA_NOWAIT));
@@ -781,8 +785,13 @@ uvm_pglistalloc(psize_t size, paddr_t low, paddr_t high, paddr_t alignment,
 		boundary = PAGE_SIZE;
 	boundary = atop(boundary);
 
-	return uvm_pmr_getpages(size, low, high, alignment, boundary, nsegs,
+	error = uvm_pmr_getpages(size, low, high, alignment, boundary, nsegs,
 	    flags, rlist);
+	if (error == 0 && !(flags & UVM_PLA_ZERO)) {
+		TAILQ_FOREACH(pg, rlist, pageq)
+			dead64_mark_page(pg);
+	}
+	return error;
 }
 
 /*
@@ -870,8 +879,10 @@ uvm_pagealloc(struct uvm_object *obj, voff_t off, struct vm_anon *anon,
 	KASSERT((pg->pg_flags & PG_DEV) == 0);
 	if (flags & UVM_PGA_ZERO)
 		atomic_clearbits_int(&pg->pg_flags, PG_CLEAN);
-	else
+	else {
 		atomic_setbits_int(&pg->pg_flags, PG_CLEAN);
+		dead64_mark_page(pg);
+	}
 
 	return pg;
 }

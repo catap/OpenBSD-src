@@ -8,6 +8,7 @@ file	arch/amd64/amd64/conf.c
 file	arch/amd64/amd64/disksubr.c		disk
 file	arch/amd64/amd64/gdt.c			multiprocessor
 file	arch/amd64/amd64/machdep.c
+file	arch/amd64/amd64/dead64.c
 file	arch/amd64/amd64/hibernate_machdep.c	hibernate
 file	arch/amd64/amd64/identcpu.c
 file	arch/amd64/amd64/tsc.c

@@ -19,7 +19,7 @@ option		APERTURE	# in-kernel aperture driver for XFree86
 option		MTRR		# CPU memory range attributes control
 
 option		SUSPEND
-option		HIBERNATE
+# Hibernation does not preserve dead-byte metadata.
 option		AMDSEV
 
 config		bsd	swap generic

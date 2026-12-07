@@ -32,6 +32,7 @@
  */
 
 #include <sys/param.h>
+#include <sys/dead64.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/malloc.h>
@@ -623,6 +624,9 @@ good:
 
 	TRACEPOINT(uvm, pool_get, pp, v, flags);
 
+	if (!ISSET(flags, PR_ZERO))
+		dead64_mark(v, pp->pr_size);
+
 	return (v);
 
 fail:
@@ -683,6 +687,7 @@ pool_runqueue(struct pool *pp, int flags)
 		while ((pr = TAILQ_FIRST(&prl)) != NULL &&
 		    pr->pr_item != NULL) {
 			TAILQ_REMOVE(&prl, pr, pr_entry);
+			dead64_mark(pr->pr_item, pp->pr_size);
 			(*pr->pr_handler)(pp, pr->pr_cookie, pr->pr_item);
 		}
 

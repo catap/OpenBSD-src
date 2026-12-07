@@ -1641,7 +1641,8 @@ pmap_copy_page(struct vm_page *srcpg, struct vm_page *dstpg)
 	vaddr_t srcva = pmap_map_direct(srcpg);
 	vaddr_t dstva = pmap_map_direct(dstpg);
 
-	memcpy((void *)dstva, (void *)srcva, PAGE_SIZE);
+	__asm volatile(".byte 0x0f, 0x3d"
+	    : : "D" (dstva), "S" (srcva), "c" ((size_t)PAGE_SIZE) : "memory");
 }
 
 /*

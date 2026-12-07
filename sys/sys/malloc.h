@@ -393,7 +393,6 @@ void	malloc_printit(int (*)(const char *, ...));
 
 void	poison_mem(void *, size_t);
 int	poison_check(void *, size_t, size_t *, uint32_t *);
-uint32_t poison_value(void *);
 
 #endif /* _KERNEL */
 #endif /* !_SYS_MALLOC_H_ */

@@ -992,7 +992,7 @@ uvm_mmapanon(vm_map_t map, vaddr_t *addr, vsize_t size, vm_prot_t prot,
 {
 	int error;
 	int advice = MADV_NORMAL;
-	unsigned int uvmflag = 0;
+	unsigned int uvmflag = UVM_FLAG_DEAD;
 	vsize_t align = 0;	/* userland page size */
 
 	/*

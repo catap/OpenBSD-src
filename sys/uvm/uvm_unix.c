@@ -86,7 +86,7 @@ sys_obreak(struct proc *p, void *v, register_t *retval)
 		    UVM_UNKNOWN_OFFSET, 0,
 		    UVM_MAPFLAG(PROT_READ | PROT_WRITE,
 		    PROT_READ | PROT_WRITE | PROT_EXEC, MAP_INHERIT_COPY,
-		    MADV_NORMAL, UVM_FLAG_FIXED|UVM_FLAG_COPYONW));
+		    MADV_NORMAL, UVM_FLAG_FIXED|UVM_FLAG_COPYONW|UVM_FLAG_DEAD));
 		if (error) {
 			uprintf("sbrk: grow %ld failed, error = %d\n",
 			    new - old, error);

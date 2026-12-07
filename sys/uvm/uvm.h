@@ -92,6 +92,7 @@ struct uvm {
 #define UVM_ET_STACK		0x0040	/* this is a stack */
 #define UVM_ET_WC		0x0080	/* write combining */
 #define UVM_ET_CONCEAL		0x0100	/* omit from dumps */
+#define UVM_ET_DEAD		0x0200	/* fresh pages start dead */
 #define UVM_ET_IMMUTABLE	0x0400	/* entry may not be changed */
 #define UVM_ET_FREEMAPPED	0x8000	/* map entry is on free list (DEBUG) */
 
@@ -104,6 +105,7 @@ struct uvm {
 #define UVM_ET_ISSTACK(E)	(((E)->etype & UVM_ET_STACK) != 0)
 #define UVM_ET_ISWC(E)		(((E)->etype & UVM_ET_WC) != 0)
 #define UVM_ET_ISCONCEAL(E)	(((E)->etype & UVM_ET_CONCEAL) != 0)
+#define UVM_ET_ISDEAD(E)		(((E)->etype & UVM_ET_DEAD) != 0)
 
 #ifdef _KERNEL
 
